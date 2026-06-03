@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSO Mini - 生化戰場</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a1a;
+            color: #fff;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 20px rgba(255, 0, 0, 0.5);
+            border: 4px solid #333;
+        }
+        canvas {
+            background: #2b2b2b;
+            display: block;
+            cursor: crosshair;
+        }
+        /* UI 介面 */
+        .ui-layer {
+            position: absolute;
+            font-weight: bold;
+            text-shadow: 2px 2px 2px #000;
+            pointer-events: none;
+        }
+        #hud-top {
+            top: 15px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 20px;
+            color: #00ffcc;
+        }
+        #hud-bottom {
+            bottom: 15px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+        }
+        .hp-bar-container {
+            width: 200px;
+            height: 25px;
+            background: rgba(0,0,0,0.6);
+            border: 2px solid #ff3333;
+            border-radius: 5px;
+            overflow: hidden;
+        }
+        #hp-bar {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, #ff3333, #ff6666);
+            transition: width 0.1s ease;
+        }
+        .ammo-box {
+            font-size: 35px;
+            color: #ffcc00;
+            text-align: right;
+        }
+        #start-screen, #game-over-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        #game-over-screen {
+            display: none;
+        }
+        h1 {
+            font-size: 48px;
+            color: #ff3333;
+            margin-bottom: 10px;
+            letter-spacing: 5px;
+        }
+        .subtitle {
+            color: #aaa;
+            margin-bottom: 30px;
+            font-size: 16px;
+        }
+        button {
+            padding: 12px 40px;
+            font-size: 22px;
+            background: #ff3333;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+            box-shadow: 0 0 10px rgba(255,51,51,0.5);
+        }
+        button:hover {
+            background: #ff6666;
+            transform: scale(1.05);
+        }
+        .instructions {
+            margin-top: 30px;
+            background: rgba(255,255,255,0.1);
+            padding: 15px 25px;
+            border-radius: 5px;
+            font-size: 14px;
+            line-height: 1.6;
+            color: #ddd;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <div id="hud-top" class="ui-layer">
+        <div id="score-display">擊殺數: 0</div>
+        <div id="wave-display" style="color: #ff3333;">生化危機：警戒中</div>
+    </div>
+
+    <div id="hud-bottom" class="ui-layer">
+        <div>
+            <div style="font-size: 14px; color: #ff3333; margin-bottom: 2px;">HEALTH</div>
+            <div class="hp-bar-container">
+                <div id="hp-bar"></div>
+            </div>
+        </div>
+        <div class="ammo-box">
+            <span id="ammo-current">30</span>/<span id="ammo-max">∞</span>
+            <div style="font-size: 12px; color: #ffcc00; text-align: right; letter-spacing: 1px;">5.56 MM</div>
+        </div>
+    </div>
+
+    <div id="start-screen">
+        <h1>CSO MINI : 生化模式</h1>
+        <div class="subtitle">活下去... 殭屍正在接近</div>
+        <button onclick="startGame()">開始戰鬥</button>
+        <div class="instructions">
+            <strong>【操作說明】</strong><br>
+            • 移動：W, A, S, D<br>
+            • 瞄準：滑鼠移動<br>
+            • 射擊：滑鼠左鍵點擊 / 按住<br>
+            • 換彈：R 鍵 (自動或手動)
+        </div>
+    </div>
+
+    <div id="game-over-screen">
+        <h1 style="color: #770000;">你被感染了！</h1>
+        <div id="final-score" class="subtitle" style="font-size: 20px; color: #fff;">最終擊殺數: 0</div>
+        <button onclick="restartGame()">重新挑戰</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // UI 元素
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const hpBar = document.getElementById('hp-bar');
+    const scoreDisplay = document.getElementById('score-display');
+    const finalScoreDisplay = document.getElementById('final-score');
+    const ammoCurrentDisplay = document.getElementById('ammo-current');
+
+    // 遊戲狀態
+    let gameActive = false;
+    let score = 0;
+    let keys = {};
+    let mouse = { x: 0, y: 0, isDown: false };
+
+    // 遊戲物件群組
+    let player;
+    let bullets = [];
+    let zombies = [];
+    let particles = [];
+
+    // 遊戲平衡係數
+    let zombieSpawnTimer = 0;
+    let zombieSpawnInterval = 90; // 每幾幀生一隻殭屍
+    let frameCount = 0;
+
+    // 類音效系統 (使用 Web Audio API 純代碼生成音效)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playSound(type) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        if (type === 'shoot') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        } else if (type === 'hit') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+            osc.frequency.linearRampToValueAtTime(40, audioCtx.currentTime + 0.15);
+            gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.15);
+        } else if (type === 'reload') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+            osc.frequency.setValueAtTime(400, audioCtx.currentTime + 0.1);
+            gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.25);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.25);
+        }
+    }
+
+    // 玩家類別
+    class Player {
+        constructor(x, y) {
+            this.x = x;
+            this.y = y;
+            this.radius = 18;
+            this.speed = 4;
+            this.hp = 100;
+            this.maxHp = 100;
+            this.angle = 0;
+            // 武器屬性 (M4A1 風格)
+            this.maxAmmo = 30;
+            this.currentAmmo = 30;
+            this.isReloading = false;
+            this.reloadTimer = 0;
+            this.reloadDuration = 60; // 1秒換彈(60幀)
+            this.shootCooldown = 0;
+            this.shootInterval = 7; // 連射速度
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            ctx.rotate(this.angle);
+
+            // 畫槍枝
+            ctx.fillStyle = '#555';
+            ctx.fillRect(10, -4, 22, 8);
+            ctx.fillStyle = '#111';
+            ctx.fillRect(25, -3, 10, 6); // 槍管
+
+            // 畫身體 (CT 經典藍綠色防彈衣)
+            ctx.beginPath();
+            ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#2e5c8a';
+            ctx.fill();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#1f3d5c';
+            ctx.stroke();
+
+            // 畫頭部/眼睛方向標誌
+            ctx.beginPath();
+            ctx.arc(8, 0, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#e6ac00';
+            ctx.fill();
+
+            ctx.restore();
+
+            // 換彈中 UI 提示
+            if (this.isReloading) {
+                ctx.fillStyle = '#ffcc00';
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('RELOADING...', this.x, this.y - 25);
+            }
+        }
+
+        update() {
+            // 移動控制
+            let moveX = 0;
+            let moveY = 0;
+            if (keys['w'] || keys['W']) moveY -= 1;
+            if (keys['s'] || keys['S']) moveY += 1;
+            if (keys['a'] || keys['A']) moveX -= 1;
+            if (keys['d'] || keys['D']) moveX += 1;
+
+            // 斜向移動速度斜率歸一化
+            if (moveX !== 0 && moveY !== 0) {
+                moveX *= 0.7071;
+                moveY *= 0.7071;
+            }
+
+            this.x += moveX * this.speed;
+            this.y += moveY * this.speed;
+
+            // 邊界碰撞限制
+            this.x = Math.max(this.radius, Math.min(canvas.width - this.radius, this.x));
+            this.y = Math.max(this.radius, Math.min(canvas.height - this.radius, this.y));
+
+            // 角度計算 (跟隨滑鼠)
+            this.angle = Math.atan2(mouse.y - this.y, mouse.x - this.x);
+
+            // 射擊與冷卻處理
+            if (this.shootCooldown > 0) this.shootCooldown--;
+            
+            if (this.isReloading) {
+                this.reloadTimer--;
+                if (this.reloadTimer <= 0) {
+                    this.currentAmmo = this.maxAmmo;
+                    this.isReloading = false;
+                    ammoCurrentDisplay.textContent = this.currentAmmo;
+                }
+            }
+
+            if (mouse.isDown && !this.isReloading && this.shootCooldown === 0) {
+                this.shoot();
+            }
+        }
+
+        shoot() {
+            if (this.currentAmmo > 0) {
+                this.currentAmmo--;
+                ammoCurrentDisplay.textContent = this.currentAmmo;
+                this.shootCooldown = this.shootInterval;
+                playSound('shoot');
+
+                // 計算子彈發射起點 (槍口位置)
+                const startX = this.x + Math.cos(this.angle) * 30;
+                const startY = this.y + Math.sin(this.angle) * 30;
+
+                // 稍微加入一點隨機彈道散佈 (彈道擴散)
+                const spread = (Math.random() - 0.5) * 0.1;
+                bullets.push(new Bullet(startX, startY, this.angle + spread));
+
+                // 產生槍口火花特效
+                for(let i=0; i<3; i++) {
+                    particles.push(new Particle(startX, startY, '#ffcc00', this.angle + (Math.random()-0.5), Math.random()*3 + 2));
+                }
+
+                if (this.currentAmmo === 0) {
+                    this.startReload();
+                }
+            } else {
+                this.startReload();
+            }
+        }
+
+        startReload() {
+            if (!this.isReloading && this.currentAmmo < this.maxAmmo) {
+                this.isReloading = true;
+                this.reloadTimer = this.reloadDuration;
+                playSound('reload');
+            }
+        }
+    }
+
+    // 子彈類別
+    class Bullet {
+        constructor(x, y, angle) {
+            this.x = x;
+            this.y = y;
+            this.speed = 14;
+            this.vx = Math.cos(angle) * this.speed;
+            this.vy = Math.sin(angle) * this.speed;
+            this.radius = 3;
+        }
+
+        draw() {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffcc00';
+            ctx.fill();
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+        }
+    }
+
+    // 殭屍類別 (喪屍)
+    class Zombie {
+        constructor(x, y, type = 'normal') {
+            this.x = x;
+            this.y = y;
+            this.radius = 16;
+            this.type = type;
+            
+            // 隨機數值讓殭屍有些微個體差異
+            let speedMultiplier = Math.random() * 0.6 + 0.8; 
+
+            if (type === 'normal') {
+                this.hp = 3;
+                this.speed = 1.8 * speedMultiplier;
+                this.color = '#339933'; // 經典綠皮殭屍
+                this.damage = 1;
+            }
+            this.maxHp = this.hp;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.translate(this.x, this.y);
+            
+            // 讓殭屍面向玩家
+            let angle = Math.atan2(player.y - this.y, player.x - this.x);
+            ctx.rotate(angle);
+
+            // 殭屍雙手狂抓的前伸姿勢
+            ctx.fillStyle = this.color;
+            ctx.fillRect(8, -12, 12, 5);
+            ctx.fillRect(8, 7, 12, 5);
+
+            // 殭屍身體
+            ctx.beginPath();
+            ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#1d5c1d';
+            ctx.stroke();
+
+            // 發光的紅眼睛
+            ctx.beginPath();
+            ctx.arc(6, -5, 3, 0, Math.PI * 2);
+            ctx.arc(6, 5, 3, 0, Math.PI * 2);
+            ctx.fillStyle = '#ff0000';
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        update() {
+            // 追逐玩家
+            let angle = Math.atan2(player.y - this.y, player.x - this.x);
+            this.x += Math.cos(angle) * this.speed;
+            this.y += Math.sin(angle) * this.speed;
+        }
+    }
+
+    // 粒子噴血/火花特效
+    class Particle {
+        constructor(x, y, color, angle, speed) {
+            this.x = x;
+            this.y = y;
+            this.color = color;
+            this.vx = Math.cos(angle) * speed;
+            this.vy = Math.sin(angle) * speed;
+            this.life = 1.0;
+            this.decay = Math.random() * 0.04 + 0.02;
+            this.radius = Math.random() * 3 + 1;
+        }
+
+        draw() {
+            ctx.save();
+            ctx.globalAlpha = this.life;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            ctx.restore();
+        }
+
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.life -= this.decay;
+        }
+    }
+
+    // 生成殭屍 (從畫面邊緣外生出)
+    function spawnZombie() {
+        let x, y;
+        if (Math.random() < 0.5) {
+            x = Math.random() < 0.5 ? -30 : canvas.width + 30;
+            y = Math.random() * canvas.height;
+        } else {
+            x = Math.random() * canvas.width;
+            y = Math.random() < 0.5 ? -30 : canvas.height + 30;
+        }
+        zombies.push(new Zombie(x, y, 'normal'));
+    }
+
+    // 初始化與重置遊戲
+    function initGame() {
+        player = new Player(canvas.width / 2, canvas.height / 2);
+        bullets = [];
+        zombies = [];
+        particles = [];
+        score = 0;
+        frameCount = 0;
+        zombieSpawnInterval = 90;
+        scoreDisplay.textContent = `擊殺數: ${score}`;
+        ammoCurrentDisplay.textContent = player.currentAmmo;
+        hpBar.style.width = '100%';
+    }
+
+    // 遊戲主迴圈
+    function gameLoop() {
+        if (!gameActive) return;
+
+        frameCount++;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // --- 1. 更新與繪製粒子 ---
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            if (particles[i].life <= 0) particles.splice(i, 1);
+        }
+
+        // --- 2. 更新與繪製玩家 ---
+        player.update();
+        player.draw();
+
+        // --- 3. 更新與繪製子彈 ---
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            let b = bullets[i];
+            b.update();
+            b.draw();
+
+            // 超出邊界刪除子彈
+            if (b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height) {
+                bullets.splice(i, 1);
+                continue;
+            }
+
+            // 子與殭屍的碰撞檢測
+            for (let j = zombies.length - 1; j >= 0; j--) {
+                let z = zombies[j];
+                let dist = Math.hypot(b.x - z.x, b.y - z.y);
+                if (dist < z.radius + b.radius) {
+                    // 擊中殭屍
+                    z.hp -= 1;
+                    playSound('hit');
+                    
+                    // 噴血特效
+                    let angle = Math.atan2(z.y - b.y, z.x - b.x);
+                    for(let p=0; p<6; p++) {
+                        particles.push(new Particle(z.x, z.y, '#990000', angle + (Math.random()-0.5)*1.5, Math.random()*4 + 1));
+                    }
+
+                    bullets.splice(i, 1);
+
+                    // 殭屍死亡
+                    if (z.hp <= 0) {
+                        // 炸開更多血痕
+                        for(let p=0; p<12; p++) {
+                            particles.push(new Particle(z.x, z.y, '#660000', Math.random()*Math.PI*2, Math.random()*3 + 1));
+                        }
+                        zombies.splice(j, 1);
+                        score++;
+                        scoreDisplay.textContent = `擊殺數: ${score}`;
+
+                        // 隨著擊殺數提升，殭屍生成速度會越來越快
+                        if (score % 5 === 0 && zombieSpawnInterval > 20) {
+                            zombieSpawnInterval -= 5;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+
+        // --- 4. 更新與繪製殭屍 ---
+        zombieSpawnTimer++;
+        if (zombieSpawnTimer >= zombieSpawnInterval) {
+            spawnZombie();
+            zombieSpawnTimer = 0;
+        }
+
+        for (let i = zombies.length - 1; i >= 0; i--) {
+            let z = zombies[i];
+            z.update();
+            z.draw();
+
+            // 殭屍與玩家碰撞 (咬玩家)
+            let dist = Math.hypot(player.x - z.x, player.y - z.y);
+            if (dist < player.radius + z.radius) {
+                player.hp -= z.damage;
+                hpBar.style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
+                
+                // 玩家受傷噴血
+                particles.push(new Particle(player.x, player.y, '#ff0000', Math.random()*Math.PI*2, Math.random()*2 + 1));
+
+                // 死亡判定
+                if (player.hp <= 0) {
+                    endGame();
+                }
+            }
+        }
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // 遊戲控制函式
+    function startGame() {
+        startScreen.style.display = 'none';
+        audioCtx.resume(); // 啟用瀏覽器音效解鎖
+        gameActive = true;
+        initGame();
+        gameLoop();
+    }
+
+    function endGame() {
+        gameActive = false;
+        gameOverScreen.style.display = 'flex';
+        finalScoreDisplay.textContent = `最終擊殺數: ${score}`;
+    }
+
+    function restartGame() {
+        gameOverScreen.style.display = 'none';
+        gameActive = true;
+        initGame();
+        gameLoop();
+    }
+
+    // 事件監聽
+    window.addEventListener('keydown', (e) => {
+        keys[e.key] = true;
+        if (e.key === 'r' || e.key === 'R') {
+            player.startReload();
+        }
+    });
+    window.addEventListener('keyup', (e) => { keys[e.key] = false; });
+
+    canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        mouse.x = e.clientX - rect.left;
+        mouse.y = e.clientY - rect.top;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 0) mouse.isDown = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+        if (e.button === 0) mouse.isDown = false;
+    });
+</script>
+
+</body>
+</html>
